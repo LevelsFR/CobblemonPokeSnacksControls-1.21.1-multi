@@ -21,6 +21,9 @@ public final class CobblemonBaitEffectAdapter {
             List<SpawnBait.Effect> nativeEffects,
             Function<SnackEffectCategory, ResolvedEffectRule> ruleResolver
     ) {
+        if (nativeEffects.isEmpty()) {
+            return nativeEffects;
+        }
         List<SpawnBait.Effect> adjusted = new ArrayList<>(nativeEffects.size());
         Map<SnackEffectCategory, Totals> totals = new EnumMap<>(SnackEffectCategory.class);
         Map<SnackEffectCategory, ResolvedEffectRule> rules = new EnumMap<>(SnackEffectCategory.class);
@@ -32,6 +35,10 @@ public final class CobblemonBaitEffectAdapter {
             }
 
             ResolvedEffectRule rule = rules.computeIfAbsent(category, ruleResolver);
+            if (rule == ResolvedEffectRule.VANILLA) {
+                adjusted.add(effect);
+                continue;
+            }
             if (!rule.enabled()) {
                 continue;
             }
@@ -50,12 +57,12 @@ public final class CobblemonBaitEffectAdapter {
             if (category == null) {
                 continue;
             }
-            ResolvedEffectRule rule = rules.get(category);
             Totals total = totals.get(category);
-            if (rule == null || total == null) {
+            if (total == null) {
                 continue;
             }
 
+            ResolvedEffectRule rule = rules.get(category);
             double chance = scaleToCap(effect.getChance(), total.chance, rule.maximumChance());
             double value = scaleToCap(effect.getValue(), total.valueMagnitude, rule.maximumValue());
             if (chance != effect.getChance() || value != effect.getValue()) {

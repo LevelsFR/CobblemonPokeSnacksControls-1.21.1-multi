@@ -15,6 +15,7 @@ DELETE_FILES.txt
 *.zip
 *.class
 *.jar
+!/gradle/wrapper/gradle-wrapper.jar
 crash-reports/
 logs/
 /config/

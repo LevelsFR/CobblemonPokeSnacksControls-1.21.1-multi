@@ -1,6 +1,7 @@
 package fr.levelsfr.cobblemonpokesnackscontrols.effect;
 
 import com.cobblemon.mod.common.api.fishing.SpawnBait;
+import fr.levelsfr.cobblemonpokesnackscontrols.config.SnackControlConfig;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
@@ -47,6 +48,17 @@ final class CobblemonBaitEffectAdapterTest {
         assertEquals(1, adjusted.size());
         assertSame(unknown, adjusted.getFirst());
         assertNull(CobblemonBaitEffectAdapter.category(unknown.getType()));
+    }
+
+    @Test
+    void disabledRulesUseNativeEffectsWithoutClampingOrCopyingThem() {
+        SnackControlConfig config = new SnackControlConfig();
+        config.general.enabled = false;
+        var rules = new SnackEffectRuleEngine(() -> config);
+        var effect = new SpawnBait.Effect(SpawnBait.Effects.INSTANCE.getLEVEL_RAISE(),
+                (ResourceLocation) null, 1.25D, -2.0D);
+
+        assertSame(effect, CobblemonBaitEffectAdapter.adjust(List.of(effect), rules::resolve).getFirst());
     }
 
     @Test

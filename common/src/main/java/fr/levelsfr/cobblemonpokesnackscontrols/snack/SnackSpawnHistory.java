@@ -18,6 +18,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +28,7 @@ import java.util.UUID;
 
 /** Tracks the latest successful Pokémon spawn attributed to each native Poké Snack. */
 public final class SnackSpawnHistory {
-    private final Map<SnackKey, RecentSpawn> recentSpawns = new HashMap<>();
+    private final Map<SnackKey, AttributedSpawn> recentSpawns = new HashMap<>();
     private final EventSubscriptionGroup subscriptions = new EventSubscriptionGroup();
 
     public synchronized void startTracking() {
@@ -50,8 +51,16 @@ public final class SnackSpawnHistory {
         recentSpawns.remove(new SnackKey(dimension, position));
     }
 
+    public synchronized void remove(ResourceKey<Level> dimension, BlockPos position, Object source) {
+        SnackKey key = new SnackKey(dimension, position);
+        AttributedSpawn spawn = recentSpawns.get(key);
+        if (spawn != null && spawn.source().get() == source) {
+            recentSpawns.remove(key);
+        }
+    }
+
     public synchronized Optional<RecentSpawn> lastSpawn(ResourceKey<Level> dimension, BlockPos position) {
-        return Optional.ofNullable(recentSpawns.get(new SnackKey(dimension, position)));
+        return Optional.ofNullable(recentSpawns.get(new SnackKey(dimension, position))).map(AttributedSpawn::spawn);
     }
 
     private void onSpawn(PokeSnackSpawnPokemonEvent.Post event) {
@@ -61,7 +70,7 @@ public final class SnackSpawnHistory {
         }
 
         var config = CobblemonPokeSnacksControls.configManager().get();
-        if (!config.general.enabled) {
+        if (!config.general.enabled || (snack.isRemoved() && !config.general.notifyRareSpawns)) {
             return;
         }
 
@@ -75,12 +84,21 @@ public final class SnackSpawnHistory {
                         .sorted()
                         .toList()
         );
-        synchronized (this) {
-            recentSpawns.put(new SnackKey(level.dimension(), snack.getBlockPos()), recentSpawn);
+        if (!snack.isRemoved()) {
+            rememberIfTracked(CobblemonPokeSnacksControls.snackActivityManager(), level.dimension(),
+                    snack.getBlockPos(), snack, recentSpawn);
         }
 
         if (config.general.notifyRareSpawns && recentSpawn.isRare()) {
             notifyPlacer(level, snack, recentSpawn);
+        }
+    }
+
+    synchronized void rememberIfTracked(
+            SnackActivityManager manager, ResourceKey<Level> dimension, BlockPos position, Object source, RecentSpawn spawn
+    ) {
+        if (manager.isRegisteredOwner(dimension, position, source)) {
+            recentSpawns.put(new SnackKey(dimension, position), new AttributedSpawn(new WeakReference<>(source), spawn));
         }
     }
 
@@ -137,5 +155,8 @@ public final class SnackSpawnHistory {
         public boolean isRare() {
             return pokemon.alpha() || pokemon.shiny() || !markIds.isEmpty();
         }
+    }
+
+    private record AttributedSpawn(WeakReference<Object> source, RecentSpawn spawn) {
     }
 }

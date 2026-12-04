@@ -1,6 +1,8 @@
 # Cobblemon PokeSnacks Controls
 
-Server-side multi-loader sidemod for Minecraft 1.21.1 and Cobblemon 1.8.2.
+Current source release: **2.3**.
+
+Server-side sidemod for Minecraft 1.21.1 and Cobblemon 1.8.2–1.8.4 on Fabric and NeoForge.
 
 Cobblemon owns the native Poke Snack block, block entity, bait effects, and spawning behavior. This mod only manages how many loaded native Poke Snacks may progress in an overlapping area and optionally adjusts native bait-effect inputs from server config.
 
@@ -8,14 +10,15 @@ Cobblemon owns the native Poke Snack block, block entity, bait effects, and spaw
 
 - Java 21
 - Minecraft 1.21.1
-- Cobblemon 1.8.2 up to, but not including, 1.9.0
-- [OS Cobblemon Library](https://github.com/LevelsFR/OS-Cobblemon-Library) 1.3.0+
-- Fabric Loader 0.17.2+ with Fabric API 0.116.6+1.21.1, or NeoForge 21.1.182+
-- Cloth Config 15.0.140+ on the client for the in-game configuration screen
+- Cobblemon 1.8.2 up to, but not including, 1.8.5
+- [OS Cobblemon Library](https://github.com/LevelsFR/OS-Cobblemon-Library) 1.6.0+
+- Fabric Loader 0.17.2+ with Fabric API 0.116.6+1.21.1 and Fabric Language Kotlin
+- NeoForge 21.1.195+ for the full dependency stack, with Kotlin for Forge 5.10+
+- Cloth Config 15.0.140+ is recommended on Fabric and required on NeoForge clients for the configuration screen
 - Mod Menu 11.0.3+ on Fabric to expose the configuration button
 - Jade is optional
 
-This release uses internal mixins, so metadata intentionally targets Cobblemon 1.8.2 up to, but not including, 1.9.0. OS Cobblemon Library is required on both loaders and supplies immutable Pokémon identity snapshots for the latest-spawn display and rare-spawn alerts.
+The Cobblemon upper bound is exclusive at 1.8.5. OS Cobblemon Library supplies Pokémon identity snapshots for Jade and rare-spawn alerts. The [project guide](docs/PROJECT_GUIDE.md#compatibility-and-dependencies) lists the exact loader constraints and the versions exercised on dedicated servers.
 
 ## Active Capacity
 
@@ -23,7 +26,7 @@ Cobblemon 1.8 Poke Snacks use a native area with horizontal radius 8 and vertica
 
 By default, only two snacks in the same cluster are active. Extra loaded snacks remain native blocks and enter the queue. `activity.activationOrder` chooses `OLDEST_FIRST` or `NEWEST_FIRST`.
 
-When `activity.pauseStandbySnacks` is `true`, queued snacks do not advance their native random tick. When it is `false`, over-capacity snacks continue running and UI describes them as running over the configured limit instead of paused. In both modes, if Cobblemon's post-spawn callback selects an over-capacity snack for a bite, the mod transfers that single bite to the nearest loaded active snack in the same cluster. A standby or over-capacity snack is therefore never consumed while an active replacement exists.
+When `activity.pauseStandbySnacks` is `true`, queued snacks do not advance their native random tick. When it is `false`, over-capacity snacks continue running and appear as running over the configured limit. In both modes, a native bite aimed at a queued snack is transferred to the nearest eligible loaded active snack in the same cluster. If none is eligible, the callback spends no bite.
 
 ## Persistence
 
@@ -41,7 +44,7 @@ Runtime queue state is rebuilt from loaded snacks on server startup. The runtime
 
 The snack command combines the Cobblemon bait-effect entries registered for each ingredient by the active datapacks. Use namespaced item IDs; tab completion suggests registry items. Items without registered bait effects cannot be used. The resulting lure keeps the native Cobblemon effects, which still pass through this mod's configured balancing rules.
 
-Reload re-reads server JSON config, refreshes tracked queue state, and reports failure if config recovery or saving fails.
+Reload re-reads and saves the normalized server JSON config before refreshing tracked queue state. A failed write keeps the previously loaded server configuration and queue rules.
 
 ## Configuration
 
@@ -59,48 +62,41 @@ Multipliers are applied first. Where a configured final chance/value cap is mean
 
 Cobblemon 1.8 Alpha Chance, Mark Chance, and Size effects are available through the same neutral-by-default rule system. Adjusted effects flow through `PokeSnackBlockEntity.getBaitEffects()` into Cobblemon's native `PokeSnackSpawnerFactory`; the mod does not duplicate the native spawner or rarity buckets.
 
-Reloaded effect rules apply when Cobblemon asks the Poke Snack block entity for bait effects again. Any deeper Cobblemon internal cache invalidation still needs production gameplay validation.
+Reloaded effect rules apply the next time Cobblemon asks the block entity for bait effects, including the next Bite Time calculation. On Cobblemon 1.8.2–1.8.4, an already initialized snack spawner retains the effects captured at its creation until its block entity is recreated, for example after its chunk fully unloads and reloads.
 
 ## Jade
 
-Jade is optional. Loader entrypoints and common server initialization do not require Jade classes. When present, Jade can show status, capacity, operator queue position, bait effects, and the last successful Pokémon spawn for each snack using only data sent by the server provider. Spawn history lasts for the current server session and is cleared when the server stops.
+Jade is optional. When present, Jade can show status, capacity, operator queue position, bait effects, and the last successful Pokémon spawn for a loaded snack using data from the server. History is discarded when the snack unloads or is removed, or when the server stops.
 
-Rare-spawn alerts are disabled by default. When enabled in the server config, the online player who placed the snack is notified if it attracts a Shiny, Alpha, or marked Pokémon.
+Rare-spawn alerts are disabled by default. Enable `general.notifyRareSpawns` to notify the online player who placed the snack when it attracts a Shiny, Alpha, or marked Pokémon, including on the last bite. The alert is independent of the Jade integration.
 
 Nature bait tooltips report the boosted stat Cobblemon exposes instead of inventing a full Pokemon nature.
 
 ## Build
 
-For source builds, make OS Cobblemon Library 1.3.0 available in Maven Local first. From the library's matching stable source version, run:
-
-```powershell
-.\gradlew.bat publishAllToMavenLocal
-```
-
-Then build this project:
+Use Java 21 and the Gradle 8.14.7 wrapper. Gradle resolves OS Cobblemon Library 1.7.1 from [the OSCL 1.7.1 GitHub release](https://github.com/LevelsFR/OS-Cobblemon-Library/releases/tag/v1.7.1).
 
 ```bash
-./gradlew clean build
+sh ./gradlew :common:test :fabric:build :neoforge:build
 ```
 
-Final remapped jars:
+Final remapped 2.3 jars:
 
-- `fabric/build/libs/cobblemon-pokesnacks-controls-fabric-2.2.jar`
-- `neoforge/build/libs/cobblemon-pokesnacks-controls-neoforge-2.2.jar`
+- `fabric/build/libs/cobblemon-pokesnacks-controls-fabric-2.3.jar`
+- `neoforge/build/libs/cobblemon-pokesnacks-controls-neoforge-2.3.jar`
 
 ## License
 
 PokéSnacks Controls is licensed under the Mozilla Public License 2.0.
 
-## Known Limits
+## Validation
 
-- A production-like dedicated server boot with the final jars was not run in this workspace.
-- Reloaded effect settings were covered by automated adapter tests, but in-game confirmation of any Cobblemon-internal cached snack influences remains manual validation work.
+Release-specific automated checks, dedicated-server matrices, synthetic benchmarks, and the remaining manual QA steps are documented separately in [QA 2.3](docs/qa/2.3.md) and [benchmarks 2.3](docs/benchmarks/2.3.md). They distinguish production-JAR server checks from visual or representative live-gameplay validation.
 
 ## Project guide and verified downloads
 
 [Complete project guide](docs/PROJECT_GUIDE.md) — features, dependency metadata, commands, configuration, source map and build instructions.
 
-- [Source repository](https://github.com/LevelsFR/CobblemonPokeSnacksControls-1.21.1-multi/tree/master) (public).
+- [Source repository](https://github.com/LevelsFR/CobblemonPokeSnacksControls-1.21.1-multi).
 - [CurseForge](https://www.curseforge.com/minecraft/mc-mods/pokesnacks-controls) — published project verified under LevelsFR.
 - [Modrinth](https://modrinth.com/mod/pokesnacks-controls) — approved project in the LevelsFR profile.

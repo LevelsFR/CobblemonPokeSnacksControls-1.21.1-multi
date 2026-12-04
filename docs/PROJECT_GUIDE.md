@@ -2,11 +2,11 @@
 
 Server-side capacity, queue and bait-effect controls for native Cobblemon Poké Snacks.
 
-Source and publication snapshot: **2026-10-21**. This guide describes the checked-out source; a download page can contain an earlier release.
+This guide describes the checked-out source release **2.3**. The download pages show the versions published on each platform.
 
 ## Status and official links
 
-- [Source repository](https://github.com/LevelsFR/CobblemonPokeSnacksControls-1.21.1-multi/tree/master) (public).
+- [Source repository](https://github.com/LevelsFR/CobblemonPokeSnacksControls-1.21.1-multi).
 - [CurseForge](https://www.curseforge.com/minecraft/mc-mods/pokesnacks-controls) — published project verified under LevelsFR.
 - [Modrinth](https://modrinth.com/mod/pokesnacks-controls) — approved project in the LevelsFR profile.
 
@@ -22,10 +22,9 @@ Source and publication snapshot: **2026-10-21**. This guide describes the checke
 
 | Component | Value |
 | --- | --- |
-| Source version | `2.2` |
+| Source version | `2.3` |
 | Minecraft baseline | `1.21.1` |
 | JDK | `21` |
-| Active branch | `master` |
 
 | Loader | Dependency | Declared constraint | Requirement |
 | --- | --- | --- | --- |
@@ -33,25 +32,27 @@ Source and publication snapshot: **2026-10-21**. This guide describes the checke
 | Fabric | `fabric-api` | `>=0.116.6+1.21.1` | required |
 | Fabric | `minecraft` | `1.21.1` | required |
 | Fabric | `java` | `>=21` | required |
-| Fabric | `cobblemon` | `>=1.8.2 <1.9.0` | required |
-| Fabric | `os_cobblemon_library` | `>=1.3.0` | required |
+| Fabric | `cobblemon` | `>=1.8.2 <1.8.5` | required |
+| Fabric | `os_cobblemon_library` | `>=1.6.0` | required |
 | Fabric | `cloth-config` | `>=15.0.140` | recommends |
 | Fabric | `modmenu` | `>=11.0.3` | recommends |
 | Fabric | `jade` | `*` | suggests |
 | NeoForge | `minecraft` | `[1.21.1,1.21.2)` | required; BOTH |
 | NeoForge | `neoforge` | `[21.1.182,)` | required; BOTH |
-| NeoForge | `cobblemon` | `[1.8.2,1.9.0)` | required; BOTH |
-| NeoForge | `os_cobblemon_library` | `[1.3.0,)` | required; BOTH |
+| NeoForge | `cobblemon` | `[1.8.2,1.8.5)` | required; BOTH |
+| NeoForge | `os_cobblemon_library` | `[1.6.0,)` | required; BOTH |
 | NeoForge | `jade` | `[0,)` | optional; BOTH |
 | NeoForge | `cloth_config` | `[15.0.140,)` | required; CLIENT |
 
-The table reflects loader metadata. Build-time version pins are in [gradle.properties](../gradle.properties). A dependency used only for compilation or optional integration is not automatically required for every installation.
+The table gives the constraints declared by the two distribution JARs. Cobblemon 1.8.2, 1.8.3 and 1.8.4 fall within both ranges. The upper endpoint 1.8.5 is excluded. The OSCL ranges start at 1.6.0 with no upper bound in the metadata.
+
+The 2.3 runtime matrix was exercised with OSCL 1.6.0 and 1.7.1. OSCL requires Minecraft 1.21.1; on NeoForge its declared minimum makes 21.1.195 the effective minimum for this dependency stack. Cobblemon also needs the [Kotlin for Forge distribution JAR](https://www.curseforge.com/minecraft/mc-mods/kotlin-for-forge/files/6994056), version 5.10 or later, on NeoForge. Fabric installations need Fabric Language Kotlin. See [gradle.properties](../gradle.properties) for build pins.
 
 ## Installation and first use
 
-1. Choose a released JAR matching both the Minecraft version and loader, when this project has a release page.
-2. Install the required dependencies declared for that loader. A source-only development version may require locally built dependencies.
-3. Use a separate development instance for unreleased builds. Keep client-side integrations on the correct side and follow the main README for server installation.
+1. Choose the distribution JAR matching your loader and Minecraft version.
+2. Install the dependency stack for that loader. Jade is optional, and the Cloth Config requirement on NeoForge applies to clients.
+3. Use an isolated test instance for local builds.
 4. Start the game/server once to create configuration, then use the project settings or documented commands.
 
 ### Command entry points
@@ -89,16 +90,16 @@ These values are field initializers from the current configuration classes. Nest
 
 - `CURRENT_SCHEMA_VERSION = 6`
 - `schemaVersion = CURRENT_SCHEMA_VERSION`
-- `enabled = true`
-- `debugLogging = false`
-- `notifyRareSpawns = false`
-- `maxActiveSnacksPerCluster = 2`
-- `pauseStandbySnacks = true`
-- `enabled = true`
-- `showStatus = true`
-- `showCapacity = true`
-- `showQueuePositionToOperators = true`
-- `showLastSpawn = true`
+- `general.enabled = true`
+- `general.debugLogging = false`
+- `general.notifyRareSpawns = false`
+- `activity.maxActiveSnacksPerCluster = 2`
+- `activity.pauseStandbySnacks = true`
+- `jade.enabled = true`
+- `jade.showStatus = true`
+- `jade.showCapacity = true`
+- `jade.showQueuePositionToOperators = true`
+- `jade.showLastSpawn = true`
 
 Keep world data and player data with the matching world backup. Use the mod-specific reload/configuration route documented in the main README; changing an arbitrary file does not imply live reloading. Do not copy development-world data into the source repository.
 
@@ -122,25 +123,29 @@ Metadata: [fabric/src/main/resources/fabric.mod.json](../fabric/src/main/resourc
 
 ## Build from source
 
-Run commands from the repository root using a matching JDK and the committed Gradle wrapper.
+Run from the repository root with Java 21 and the Gradle 8.14.7 wrapper.
 
 ```powershell
-.\gradlew.bat :fabric:build :neoforge:build
+.\gradlew.bat :common:test :fabric:build :neoforge:build
 ```
 
-Loader JARs are normally written under the corresponding `build/libs` directory. Aggregate projects document their collected artifact layout in the main README or build helper.
+Collect the two remapped distribution JARs listed in the [README](../README.md#build).
 
-The build pins OS Cobblemon Library `1.3.0`. Inspect the build repositories before compiling; projects that resolve it from Maven Local need the matching local publication. See the [library Maven Local guide](https://github.com/LevelsFR/OS-Cobblemon-Library/blob/1.21.1/main/docs/LOCAL_MAVEN.md).
+Gradle resolves OS Cobblemon Library 1.7.1 from [the OSCL 1.7.1 GitHub release](https://github.com/LevelsFR/OS-Cobblemon-Library/releases/tag/v1.7.1). Loom 1.11 emits a compatibility warning and still remaps the JAR; the final remapped artifacts were then boot-tested on dedicated servers.
+
+The build keeps OSCL resolution in the exclusive Ivy release repository and pins compilation through `oscl_compile_version=1.7.1`. The separate `os_cobblemon_library_version=1.6.0` property describes the runtime metadata minimum; it does not select the compile artifact. The Loom warning is retained because the final remapped JARs pass both-loader dedicated-server startup checks. Runtime support above the tested 1.7.1 version is declared but has not been exercised here.
 
 ## Documentation index
 
 - [ARCHITECTURE.md](../ARCHITECTURE.md)
 - [CHANGELOG.md](../CHANGELOG.md)
 - [README.md](../README.md)
+- [QA 2.3](qa/2.3.md)
+- [Benchmarks 2.3](benchmarks/2.3.md)
 
 ## Validation and reporting a problem
 
-A source audit, successful compilation, automated checks and in-game validation are different forms of evidence. This documentation update alone does not establish runtime compatibility. Preserve the project-specific remaining release gates.
+See [QA 2.3](qa/2.3.md) for the final dedicated-server matrix and remaining in-game checks, and [benchmarks 2.3](benchmarks/2.3.md) for performance measurements and their limits.
 
 When reporting a problem, include:
 

@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.Level;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -24,15 +25,14 @@ import java.util.function.Supplier;
 /**
  * Server-authoritative registry for active and standby Poké Snacks.
  *
- * <p>This class already implements deterministic cluster arbitration. The future Cobblemon hooks only need to
- * register/unregister block entities and ask {@link #isActive(ResourceKey, BlockPos)} before a native snack tick.
- * It does not replace Cobblemon's spawner or effect calculations.</p>
+ * <p>Arbitrates loaded snacks before Cobblemon runs its native spawner and bite logic.</p>
  */
 public final class SnackActivityManager {
-    private static final int CLUSTER_CELL_SIZE = NativeSnackArea.NATIVE_POKE_SNACK_HORIZONTAL_RADIUS * 2 + 1;
+    private static final int HORIZONTAL_CELL_SIZE = NativeSnackArea.NATIVE_POKE_SNACK_HORIZONTAL_RADIUS * 2 + 1;
+    private static final int VERTICAL_CELL_SIZE = NativeSnackArea.NATIVE_POKE_SNACK_VERTICAL_RADIUS * 2 + 1;
 
     private final Supplier<SnackControlConfig> configSupplier;
-    private final Map<SnackKey, Entry> entries = new HashMap<>();
+    private final Map<ResourceKey<Level>, Map<BlockPos, Entry>> entries = new HashMap<>();
     private final Map<Long, SnackKey> sequenceOwners = new HashMap<>();
     private final Set<ResourceKey<Level>> dirtyDimensions = new HashSet<>();
     private final List<SnackStateListener> listeners = new CopyOnWriteArrayList<>();
@@ -44,7 +44,7 @@ public final class SnackActivityManager {
     }
 
     public synchronized SnackRuntimeState register(ResourceKey<Level> dimension, BlockPos position, UUID placedBy) {
-        Entry existing = entries.get(new SnackKey(dimension, position));
+        Entry existing = dimensionEntries(dimension).get(position);
         if (existing != null && Objects.equals(existing.placedBy, placedBy)) {
             return existing.state;
         }
@@ -56,45 +56,68 @@ public final class SnackActivityManager {
     }
 
     public synchronized RegistrationResult registerResolved(ResourceKey<Level> dimension, BlockPos position, UUID placedBy, long placementSequence) {
+        return registerResolved(dimension, position, placedBy, placementSequence, null);
+    }
+
+    public synchronized RegistrationResult registerResolved(ResourceKey<Level> dimension, BlockPos position, UUID placedBy, long placementSequence, Object owner) {
         SnackKey key = new SnackKey(dimension, position);
-        Entry existing = entries.get(key);
+        Entry existing = dimensionEntries(dimension).get(key.position());
         if (existing != null
                 && existing.placementSequence == placementSequence
                 && Objects.equals(existing.placedBy, placedBy)) {
+            if (owner != null && existing.owner.get() != owner) {
+                existing.owner = new WeakReference<>(owner);
+            }
             return new RegistrationResult(existing.state, existing.placementSequence, false);
         }
 
         long normalizedSequence = normalizeSequence(key, placementSequence);
-        if (existing == null) {
-            entries.put(key, new Entry(key, placedBy, normalizedSequence));
-        } else {
+        if (existing != null) {
             releaseSequence(existing);
-            entries.put(key, new Entry(key, placedBy, normalizedSequence));
+            if (owner == null) {
+                owner = existing.owner.get();
+            }
         }
+        Entry registered = new Entry(key, placedBy, normalizedSequence, owner);
+        entries.computeIfAbsent(dimension, ignored -> new HashMap<>()).put(key.position(), registered);
         sequenceOwners.put(normalizedSequence, key);
         dirtyDimensions.add(dimension);
-        Entry registered = entries.get(key);
-        return new RegistrationResult(registered.state, registered.placementSequence, registered.placementSequence != placementSequence);
+        return new RegistrationResult(registered.state, normalizedSequence, normalizedSequence != placementSequence);
     }
 
     public synchronized void unregister(ResourceKey<Level> dimension, BlockPos position) {
-        SnackKey key = new SnackKey(dimension, position);
-        Entry removed = entries.remove(key);
-        if (removed != null) {
-            releaseSequence(removed);
-            dirtyDimensions.add(dimension);
+        unregister(dimension, position, null);
+    }
+
+    public synchronized boolean unregister(ResourceKey<Level> dimension, BlockPos position, Object owner) {
+        Map<BlockPos, Entry> dimensionEntries = dimensionEntries(dimension);
+        Entry entry = dimensionEntries.get(position);
+        if (entry == null || (owner != null && entry.owner.get() != owner)) {
+            return false;
         }
+        dimensionEntries.remove(position);
+        if (dimensionEntries.isEmpty()) {
+            entries.remove(dimension);
+        }
+        releaseSequence(entry);
+        dirtyDimensions.add(dimension);
+        return true;
+    }
+
+    public synchronized boolean isRegisteredOwner(ResourceKey<Level> dimension, BlockPos position, Object owner) {
+        Entry entry = dimensionEntries(dimension).get(position);
+        return entry != null && entry.owner.get() == owner;
     }
 
     public synchronized boolean isActive(ResourceKey<Level> dimension, BlockPos position) {
         flushDirtyDimension(dimension);
-        Entry entry = entries.get(new SnackKey(dimension, position));
+        Entry entry = dimensionEntries(dimension).get(position);
         return entry != null && entry.state.active();
     }
 
     public synchronized Optional<SnackRuntimeState> state(ResourceKey<Level> dimension, BlockPos position) {
         flushDirtyDimension(dimension);
-        Entry entry = entries.get(new SnackKey(dimension, position));
+        Entry entry = dimensionEntries(dimension).get(position);
         return entry == null ? Optional.empty() : Optional.of(entry.state);
     }
 
@@ -104,7 +127,7 @@ public final class SnackActivityManager {
             BlockPos consumerPosition
     ) {
         flushDirtyDimension(dimension);
-        Entry requested = entries.get(new SnackKey(dimension, requestedSnack));
+        Entry requested = dimensionEntries(dimension).get(requestedSnack);
         if (requested == null) {
             return List.of();
         }
@@ -114,11 +137,9 @@ public final class SnackActivityManager {
             activationOrder = activationOrder.reversed();
         }
 
-        return entries.values().stream()
+        return requested.cluster.stream()
+                .limit(requested.state.activeInCluster())
                 .map(entry -> entry.state)
-                .filter(SnackRuntimeState::active)
-                .filter(state -> state.key().dimension().equals(dimension))
-                .filter(state -> state.clusterId() == requested.state.clusterId())
                 .sorted(Comparator
                         .comparingInt((SnackRuntimeState state) -> blockDistance(consumerPosition, state.key().position()))
                         .thenComparing(activationOrder)
@@ -135,73 +156,58 @@ public final class SnackActivityManager {
 
     public synchronized Optional<QueueView> nearestQueue(ResourceKey<Level> dimension, BlockPos origin) {
         flushDirtyDimension(dimension);
-        return entries.values().stream()
-                .map(entry -> entry.state)
-                .filter(state -> state.key().dimension().equals(dimension))
-                .collect(HashMap<Long, List<SnackRuntimeState>>::new,
-                        (clusters, state) -> clusters.computeIfAbsent(state.clusterId(), ignored -> new ArrayList<>()).add(state),
-                        HashMap::putAll)
-                .values()
-                .stream()
-                .map(states -> QueueView.from(origin, states))
-                .min(Comparator.comparingInt(QueueView::nearestDistanceBlocks));
+        return nearestEntry(dimension, origin).map(entry -> QueueView.from(
+                origin, entry.cluster.stream().map(member -> member.state).toList()));
     }
 
     public synchronized Optional<SnackRuntimeState> nearestState(ResourceKey<Level> dimension, BlockPos origin) {
         flushDirtyDimension(dimension);
-        return entries.values().stream()
-                .map(entry -> entry.state)
-                .filter(state -> state.key().dimension().equals(dimension))
+        return nearestEntry(dimension, origin).map(entry -> entry.state);
+    }
+
+    private Optional<Entry> nearestEntry(ResourceKey<Level> dimension, BlockPos origin) {
+        return dimensionEntries(dimension).values().stream()
                 .min(Comparator
-                        .comparingInt((SnackRuntimeState state) -> blockDistance(origin, state.key().position()))
-                        .thenComparingLong(SnackRuntimeState::placementSequence));
+                        .comparingInt((Entry entry) -> blockDistance(origin, entry.key.position()))
+                        .thenComparingLong(entry -> entry.placementSequence));
     }
 
     public synchronized Summary summary() {
         flushDirtyDimensions();
-        Collection<SnackRuntimeState> states = snapshotWithoutFlush();
-        return summarize(states);
-    }
-
-    private static Summary summarize(Collection<SnackRuntimeState> states) {
-        long active = states.stream().filter(SnackRuntimeState::active).count();
-        long standby = states.size() - active;
-        long clusters = states.stream()
-                .filter(state -> state.activeInCluster() > 0)
-                .map(state -> state.key().dimension().location() + ":" + state.clusterId())
-                .distinct()
-                .count();
-        return new Summary(states.size(), (int) active, (int) standby, (int) clusters);
+        Stats stats = collectStats();
+        return new Summary(stats.trackedSnacks(), stats.activeSnacks(), stats.standbySnacks(), stats.clusters());
     }
 
     public synchronized Stats stats() {
         flushDirtyDimensions();
-        Collection<SnackRuntimeState> states = snapshotWithoutFlush();
-        Summary summary = summarize(states);
-        long dimensions = states.stream()
-                .map(state -> state.key().dimension())
-                .distinct()
-                .count();
-        int largestCluster = states.stream()
-                .mapToInt(SnackRuntimeState::clusterSize)
-                .max()
-                .orElse(0);
-        return new Stats(
-                summary.trackedSnacks(),
-                summary.activeSnacks(),
-                summary.standbySnacks(),
-                summary.clusters(),
-                (int) dimensions,
-                largestCluster,
-                recomputeCount
-        );
+        return collectStats();
+    }
+
+    private Stats collectStats() {
+        int tracked = 0;
+        int active = 0;
+        int clusters = 0;
+        int largestCluster = 0;
+        for (Map<BlockPos, Entry> dimensionEntries : entries.values()) {
+            tracked += dimensionEntries.size();
+            for (Entry entry : dimensionEntries.values()) {
+                if (entry.state.active()) {
+                    active++;
+                }
+                if (entry.cluster.getFirst() == entry) {
+                    if (entry.state.activeInCluster() > 0) {
+                        clusters++;
+                    }
+                    largestCluster = Math.max(largestCluster, entry.cluster.size());
+                }
+            }
+        }
+        return new Stats(tracked, active, tracked - active, clusters, entries.size(), largestCluster, recomputeCount);
     }
 
     public synchronized void refreshAll() {
-        Set<ResourceKey<Level>> dimensions = new HashSet<>();
-        entries.keySet().forEach(key -> dimensions.add(key.dimension()));
-        dirtyDimensions.clear();
-        dimensions.forEach(this::recomputeDimension);
+        dirtyDimensions.addAll(entries.keySet());
+        flushDirtyDimensions();
     }
 
     public synchronized void flushDirtyDimensions() {
@@ -209,8 +215,7 @@ public final class SnackActivityManager {
             return;
         }
         Set<ResourceKey<Level>> dimensions = new HashSet<>(dirtyDimensions);
-        dirtyDimensions.clear();
-        dimensions.forEach(this::recomputeDimension);
+        dimensions.forEach(this::flushDirtyDimension);
     }
 
     public synchronized void clear() {
@@ -218,6 +223,7 @@ public final class SnackActivityManager {
         sequenceOwners.clear();
         dirtyDimensions.clear();
         nextSequence = 1L;
+        recomputeCount = 0L;
     }
 
     synchronized long diagnosticRecomputeCount() {
@@ -235,44 +241,43 @@ public final class SnackActivityManager {
     private void recomputeDimension(ResourceKey<Level> dimension) {
         recomputeCount++;
         SnackControlConfig config = configSupplier.get();
-        List<Entry> dimensionEntries = entries.values().stream()
-                .filter(entry -> entry.key.dimension().equals(dimension))
+        List<Entry> dimensionEntries = dimensionEntries(dimension).values().stream()
                 .sorted(ENTRY_KEY_COMPARATOR)
                 .toList();
-
-        Map<SnackKey, SnackRuntimeState> newStates = new HashMap<>();
+        Comparator<Entry> activationOrder = config.activity.activationOrder == SnackControlConfig.ActivationOrder.NEWEST_FIRST
+                ? ENTRY_NEWEST_ORDER_COMPARATOR : ENTRY_ORDER_COMPARATOR;
+        Map<Entry, SnackRuntimeState> previousStates = new HashMap<>();
         for (List<Entry> cluster : buildClusters(dimensionEntries)) {
-            Comparator<Entry> comparator = ENTRY_ORDER_COMPARATOR;
-            if (config.activity.activationOrder == SnackControlConfig.ActivationOrder.NEWEST_FIRST) {
-                comparator = ENTRY_NEWEST_ORDER_COMPARATOR;
-            }
-
-            List<Entry> ordered = cluster.stream().sorted(comparator).toList();
-            int activeCount = Math.min(config.activity.maxActiveSnacksPerCluster, ordered.size());
-            long clusterId = clusterId(dimension, ordered);
-            for (int index = 0; index < ordered.size(); index++) {
-                Entry entry = ordered.get(index);
+            cluster.sort(ENTRY_KEY_COMPARATOR);
+            long clusterId = clusterId(dimension, cluster);
+            cluster.sort(activationOrder);
+            int activeCount = Math.min(config.activity.maxActiveSnacksPerCluster, cluster.size());
+            for (int index = 0; index < cluster.size(); index++) {
+                Entry entry = cluster.get(index);
                 SnackStatus status = index < activeCount ? SnackStatus.ACTIVE : SnackStatus.STANDBY;
                 int queuePosition = status == SnackStatus.ACTIVE ? 0 : index - activeCount + 1;
-                newStates.put(entry.key, new SnackRuntimeState(
+                SnackRuntimeState next = new SnackRuntimeState(
                         entry.key,
                         entry.placedBy,
                         entry.placementSequence,
                         status,
-                        ordered.size(),
+                        cluster.size(),
                         activeCount,
                         queuePosition,
                         clusterId
-                ));
+                );
+                entry.cluster = cluster;
+                if (!next.equals(entry.state)) {
+                    previousStates.put(entry, entry.state);
+                    entry.state = next;
+                }
             }
         }
 
         for (Entry entry : dimensionEntries) {
-            SnackRuntimeState previous = entry.state;
-            SnackRuntimeState next = newStates.get(entry.key);
-            entry.state = next;
-            if (!Objects.equals(previous, next)) {
-                listeners.forEach(listener -> listener.onStateChanged(previous, next));
+            SnackRuntimeState previous = previousStates.get(entry);
+            if (previous != null) {
+                listeners.forEach(listener -> listener.onStateChanged(previous, entry.state));
             }
         }
     }
@@ -335,29 +340,34 @@ public final class SnackActivityManager {
 
     private static List<List<Entry>> buildClusters(List<Entry> entries) {
         List<List<Entry>> clusters = new ArrayList<>();
-        Set<SnackKey> visited = new HashSet<>();
-        Map<GridCell, List<Entry>> spatialIndex = buildSpatialIndex(entries);
-        for (Entry seed : entries) {
-            if (!visited.add(seed.key)) {
+        Map<GridCell, List<Entry>> spatialIndex = new HashMap<>();
+        for (Entry entry : entries) {
+            spatialIndex.computeIfAbsent(GridCell.from(entry.key.position()), ignored -> new ArrayList<>()).add(entry);
+        }
+        // All snacks within one cell overlap. Two adjacent cells connect if any pair overlaps.
+        Set<GridCell> visited = new HashSet<>();
+        Deque<GridCell> pending = new ArrayDeque<>();
+        for (GridCell seed : spatialIndex.keySet()) {
+            if (!visited.add(seed)) {
                 continue;
             }
 
             List<Entry> cluster = new ArrayList<>();
-            Deque<Entry> pending = new ArrayDeque<>();
             pending.add(seed);
-
             while (!pending.isEmpty()) {
-                Entry current = pending.removeFirst();
-                cluster.add(current);
-                NativeSnackArea currentArea = area(current);
-
-                for (Entry candidate : nearbyEntries(spatialIndex, current.key.position())) {
-                    if (visited.contains(candidate.key)) {
-                        continue;
-                    }
-                    if (currentArea.overlaps(area(candidate))) {
-                        visited.add(candidate.key);
-                        pending.addLast(candidate);
+                GridCell current = pending.removeFirst();
+                List<Entry> bucket = spatialIndex.get(current);
+                cluster.addAll(bucket);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            GridCell neighbor = new GridCell(current.x + dx, current.y + dy, current.z + dz);
+                            List<Entry> candidates = spatialIndex.get(neighbor);
+                            if (candidates != null && !visited.contains(neighbor) && cellsOverlap(bucket, candidates)) {
+                                visited.add(neighbor);
+                                pending.addLast(neighbor);
+                            }
+                        }
                     }
                 }
             }
@@ -365,6 +375,17 @@ public final class SnackActivityManager {
             clusters.add(cluster);
         }
         return clusters;
+    }
+
+    private static boolean cellsOverlap(List<Entry> first, List<Entry> second) {
+        for (Entry entry : first) {
+            for (Entry candidate : second) {
+                if (NativeSnackArea.pokeSnacksOverlap(entry.key.position(), candidate.key.position())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private long normalizeSequence(SnackKey key, long requestedSequence) {
@@ -414,39 +435,18 @@ public final class SnackActivityManager {
     }
 
     private Collection<SnackRuntimeState> snapshotWithoutFlush() {
-        return entries.values().stream().map(entry -> entry.state).toList();
+        return entries.values().stream().flatMap(dimension -> dimension.values().stream())
+                .map(entry -> entry.state).toList();
     }
 
-    private static Map<GridCell, List<Entry>> buildSpatialIndex(List<Entry> entries) {
-        Map<GridCell, List<Entry>> index = new HashMap<>();
-        for (Entry entry : entries) {
-            index.computeIfAbsent(GridCell.from(entry.key.position()), ignored -> new ArrayList<>()).add(entry);
-        }
-        index.values().forEach(bucket -> bucket.sort(ENTRY_KEY_COMPARATOR));
-        return index;
-    }
-
-    private static List<Entry> nearbyEntries(Map<GridCell, List<Entry>> spatialIndex, BlockPos origin) {
-        GridCell originCell = GridCell.from(origin);
-        List<Entry> nearby = new ArrayList<>();
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dy = -1; dy <= 1; dy++) {
-                for (int dz = -1; dz <= 1; dz++) {
-                    List<Entry> bucket = spatialIndex.get(new GridCell(originCell.x + dx, originCell.y + dy, originCell.z + dz));
-                    if (bucket != null) {
-                        nearby.addAll(bucket);
-                    }
-                }
-            }
-        }
-        nearby.sort(ENTRY_KEY_COMPARATOR);
-        return nearby;
+    private Map<BlockPos, Entry> dimensionEntries(ResourceKey<Level> dimension) {
+        return entries.getOrDefault(dimension, Map.of());
     }
 
     private static long clusterId(ResourceKey<Level> dimension, List<Entry> ordered) {
         long hash = 0xcbf29ce484222325L;
         hash = fnv(hash, dimension.location().toString().hashCode());
-        for (Entry entry : ordered.stream().sorted(ENTRY_KEY_COMPARATOR).toList()) {
+        for (Entry entry : ordered) {
             BlockPos position = entry.key.position();
             hash = fnv(hash, position.getX());
             hash = fnv(hash, position.getY());
@@ -462,20 +462,19 @@ public final class SnackActivityManager {
         return result;
     }
 
-    private static NativeSnackArea area(Entry entry) {
-        return NativeSnackArea.forPokeSnack(entry.key.position());
-    }
-
     private static final class Entry {
         private final SnackKey key;
         private final UUID placedBy;
         private final long placementSequence;
+        private WeakReference<Object> owner;
+        private List<Entry> cluster;
         private SnackRuntimeState state;
 
-        private Entry(SnackKey key, UUID placedBy, long placementSequence) {
+        private Entry(SnackKey key, UUID placedBy, long placementSequence, Object owner) {
             this.key = key;
             this.placedBy = placedBy;
             this.placementSequence = placementSequence;
+            this.owner = new WeakReference<>(owner);
             this.state = new SnackRuntimeState(key, placedBy, placementSequence, SnackStatus.ACTIVE, 1, 1, 0, placementSequence);
         }
     }
@@ -483,16 +482,15 @@ public final class SnackActivityManager {
     private record GridCell(int x, int y, int z) {
         private static GridCell from(BlockPos position) {
             return new GridCell(
-                    Math.floorDiv(position.getX(), CLUSTER_CELL_SIZE),
-                    Math.floorDiv(position.getY(), CLUSTER_CELL_SIZE),
-                    Math.floorDiv(position.getZ(), CLUSTER_CELL_SIZE)
+                    Math.floorDiv(position.getX(), HORIZONTAL_CELL_SIZE),
+                    Math.floorDiv(position.getY(), VERTICAL_CELL_SIZE),
+                    Math.floorDiv(position.getZ(), HORIZONTAL_CELL_SIZE)
             );
         }
     }
 
     private static final Comparator<Entry> ENTRY_KEY_COMPARATOR = Comparator
-            .comparing((Entry entry) -> entry.key.dimension().location().toString())
-            .thenComparingInt(entry -> entry.key.position().getX())
+            .comparingInt((Entry entry) -> entry.key.position().getX())
             .thenComparingInt(entry -> entry.key.position().getY())
             .thenComparingInt(entry -> entry.key.position().getZ());
 
