@@ -25,8 +25,18 @@ public record NativeSnackArea(BlockPos center, int horizontalRadius, int vertica
     }
 
     public boolean overlaps(NativeSnackArea other) {
-        return Math.abs((long) center.getX() - other.center.getX()) <= (long) horizontalRadius + other.horizontalRadius
-                && Math.abs((long) center.getY() - other.center.getY()) <= (long) verticalRadius + other.verticalRadius
-                && Math.abs((long) center.getZ() - other.center.getZ()) <= (long) horizontalRadius + other.horizontalRadius;
+        return overlaps(center, other.center, (long) horizontalRadius + other.horizontalRadius,
+                (long) verticalRadius + other.verticalRadius);
+    }
+
+    static boolean pokeSnacksOverlap(BlockPos first, BlockPos second) {
+        return overlaps(first, second, 2L * NATIVE_POKE_SNACK_HORIZONTAL_RADIUS,
+                2L * NATIVE_POKE_SNACK_VERTICAL_RADIUS);
+    }
+
+    private static boolean overlaps(BlockPos first, BlockPos second, long horizontalDistance, long verticalDistance) {
+        return Math.abs((long) first.getX() - second.getX()) <= horizontalDistance
+                && Math.abs((long) first.getY() - second.getY()) <= verticalDistance
+                && Math.abs((long) first.getZ() - second.getZ()) <= horizontalDistance;
     }
 }

@@ -14,6 +14,9 @@
     ],
     "modmenu": [
       "fr.levelsfr.cobblemonpokesnackscontrols.fabric.client.CobblemonPokeSnacksControlsModMenu"
+    ],
+    "jade": [
+      "fr.levelsfr.cobblemonpokesnackscontrols.compat.jade.PokeSnackJadePlugin"
     ]
   },
   "mixins": [
@@ -25,7 +28,7 @@
     "minecraft": "1.21.1",
     "java": ">=21",
     "cobblemon": ">=1.8.2 <1.8.5",
-    "os_cobblemon_library": ">=1.5.2"
+    "os_cobblemon_library": ">=1.6.0"
   },
   "suggests": {
     "jade": "*"

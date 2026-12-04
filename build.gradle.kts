@@ -20,6 +20,19 @@ allprojects {
 
     repositories {
         mavenLocal()
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    url = uri("https://github.com/LevelsFR/OS-Cobblemon-Library/releases/download")
+                    patternLayout { artifact("v[revision]/[artifact]-[revision].[ext]") }
+                    metadataSources { artifact() }
+                }
+            }
+            filter {
+                includeModule("com.ourstory", "os-cobblemon-library-fabric")
+                includeModule("com.ourstory", "os-cobblemon-library-neoforge")
+            }
+        }
         mavenCentral()
         maven("https://artefacts.cobblemon.com/releases/")
         maven("https://api.modrinth.com/maven")

@@ -45,41 +45,51 @@ public final class ConfigManager {
             Files.createDirectories(path.getParent());
             Path sourcePath = migrateLegacyConfig();
             if (!Files.exists(sourcePath)) {
-                config = new SnackControlConfig();
-                config.normalize();
-                return save() ? ReloadResult.CREATED_DEFAULT : ReloadResult.SAVE_FAILED;
+                return install(new SnackControlConfig(), ReloadResult.CREATED_DEFAULT, ReloadResult.SAVE_FAILED);
             }
 
+            SnackControlConfig loaded;
             try (Reader reader = Files.newBufferedReader(sourcePath, StandardCharsets.UTF_8)) {
-                SnackControlConfig loaded = GSON.fromJson(reader, SnackControlConfig.class);
+                loaded = GSON.fromJson(reader, SnackControlConfig.class);
                 if (loaded == null) {
                     throw new JsonParseException("Configuration root cannot be null");
                 }
-                loaded.normalize();
-                config = loaded;
             }
 
             // Rewrite after normalization so newly introduced fields appear in existing configs.
-            return save() ? ReloadResult.LOADED : ReloadResult.SAVE_FAILED;
+            return install(loaded, ReloadResult.LOADED, ReloadResult.SAVE_FAILED);
         } catch (IOException | RuntimeException exception) {
             CobblemonPokeSnacksControls.LOGGER.error("Failed to load configuration from {}. Restoring defaults.", path, exception);
-            backupBrokenConfig(path);
-            config = new SnackControlConfig();
-            config.normalize();
-            return save() ? ReloadResult.RECOVERED_DEFAULT : ReloadResult.RECOVERY_SAVE_FAILED;
+            if (!backupBrokenConfig(path)) {
+                return ReloadResult.RECOVERY_SAVE_FAILED;
+            }
+            return install(new SnackControlConfig(), ReloadResult.RECOVERED_DEFAULT, ReloadResult.RECOVERY_SAVE_FAILED);
         }
     }
 
+    private ReloadResult install(SnackControlConfig candidate, ReloadResult success, ReloadResult failure) {
+        candidate.normalize();
+        if (!save(candidate)) {
+            return failure;
+        }
+        config = candidate;
+        return success;
+    }
+
     public synchronized boolean save() {
+        return save(config);
+    }
+
+    private boolean save(SnackControlConfig candidate) {
         try {
             Files.createDirectories(path.getParent());
             Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
             try (Writer writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-                GSON.toJson(config, writer);
+                GSON.toJson(candidate, writer);
             }
             try {
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException unsupportedAtomicMove) {
+            } catch (AtomicMoveNotSupportedException unsupportedAtomicMove) {
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
             }
             return true;
@@ -111,9 +121,9 @@ public final class ConfigManager {
         return path;
     }
 
-    private void backupBrokenConfig(Path brokenPath) {
+    private boolean backupBrokenConfig(Path brokenPath) {
         if (!Files.exists(brokenPath)) {
-            return;
+            return true;
         }
         Path backup = brokenPath.resolveSibling(brokenPath.getFileName() + ".broken-"
                 + BACKUP_SUFFIX.format(LocalDateTime.now())
@@ -121,8 +131,10 @@ public final class ConfigManager {
                 + UUID.randomUUID());
         try {
             Files.move(brokenPath, backup);
+            return true;
         } catch (IOException exception) {
             CobblemonPokeSnacksControls.LOGGER.warn("Could not back up broken configuration {}.", brokenPath, exception);
+            return false;
         }
     }
 

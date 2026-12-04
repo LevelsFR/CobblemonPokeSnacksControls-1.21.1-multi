@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class ConfigManagerTest {
@@ -187,5 +188,27 @@ final class ConfigManagerTest {
                 .filter(file -> file.getFileName().toString().contains(".broken-"))
                 .count();
         assertEquals(2, backups);
+    }
+
+    @Test
+    void failedNormalizationWriteKeepsThePreviousRuntimeConfig() throws Exception {
+        Path path = tempDir.resolve("config.json");
+        ConfigManager manager = new ConfigManager(path);
+        assertTrue(manager.load().success());
+        var previous = manager.get();
+        int previousCapacity = previous.activity.maxActiveSnacksPerCluster;
+        Files.writeString(path, """
+                {"activity":{"maxActiveSnacksPerCluster":5}}
+                """);
+        Files.createDirectory(tempDir.resolve("config.json.tmp"));
+
+        assertEquals(ConfigManager.ReloadResult.SAVE_FAILED, manager.load());
+        assertSame(previous, manager.get());
+        assertEquals(previousCapacity, manager.get().activity.maxActiveSnacksPerCluster);
+        assertTrue(Files.readString(path).contains("maxActiveSnacksPerCluster"));
+
+        Files.delete(tempDir.resolve("config.json.tmp"));
+        assertTrue(manager.load().success());
+        assertEquals(5, manager.get().activity.maxActiveSnacksPerCluster);
     }
 }

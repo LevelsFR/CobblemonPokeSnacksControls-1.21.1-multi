@@ -7,17 +7,19 @@ import fr.levelsfr.cobblemonpokesnackscontrols.lifecycle.DeferredUpdateQueue;
 import fr.levelsfr.cobblemonpokesnackscontrols.snack.SnackPlacementSequenceCarrier;
 import fr.levelsfr.cobblemonpokesnackscontrols.snack.SnackPlacementSequenceData;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Stable loader-neutral boundary for the upcoming Cobblemon mixins/events.
+ * Loader-neutral boundary for Cobblemon's mixins and server events.
  * Keeping all hook calls here prevents gameplay-specific code from leaking into loader entrypoints.
  */
 public final class CobblemonSnackHooks {
@@ -40,6 +42,12 @@ public final class CobblemonSnackHooks {
         CobblemonPokeSnacksControls.snackSpawnHistory().remove(dimension, position);
     }
 
+    public static void onSnackUnloaded(ServerLevel level, PokeSnackBlockEntity blockEntity) {
+        BlockPos position = blockEntity.getBlockPos();
+        CobblemonPokeSnacksControls.snackActivityManager().unregister(level.dimension(), position, blockEntity);
+        CobblemonPokeSnacksControls.snackSpawnHistory().remove(level.dimension(), position, blockEntity);
+    }
+
     public static void ensureSnackRegistered(ServerLevel level, PokeSnackBlockEntity blockEntity) {
         if (!blockEntity.isLure()) {
             return;
@@ -56,16 +64,24 @@ public final class CobblemonSnackHooks {
                 sequenceData.observe(sequence);
             }
             var result = CobblemonPokeSnacksControls.snackActivityManager()
-                    .registerResolved(level.dimension(), blockEntity.getBlockPos(), blockEntity.getPlacedBy(), sequence);
+                    .registerResolved(level.dimension(), blockEntity.getBlockPos(), blockEntity.getPlacedBy(), sequence, blockEntity);
             if (result.sequenceChanged()) {
+                if (CobblemonPokeSnacksControls.configManager().get().general.debugLogging) {
+                    CobblemonPokeSnacksControls.LOGGER.info(
+                            "Reassigned duplicate Poke Snack sequence {} to {} at {} in {}.",
+                            sequence, result.placementSequence(), blockEntity.getBlockPos(), level.dimension().location());
+                }
                 sequence = result.placementSequence();
                 carrier.cobblemonPokeSnacksControls$setPlacementSequence(sequence);
                 deferSequenceSave(blockEntity);
+                sequenceData.observe(sequence);
             }
-            sequenceData.observe(sequence);
             return;
         }
-        onSnackAvailable(level.dimension(), blockEntity.getBlockPos(), blockEntity.getPlacedBy());
+        var manager = CobblemonPokeSnacksControls.snackActivityManager();
+        var state = manager.register(level.dimension(), blockEntity.getBlockPos(), blockEntity.getPlacedBy());
+        manager.registerResolved(level.dimension(), blockEntity.getBlockPos(), blockEntity.getPlacedBy(),
+                state.placementSequence(), blockEntity);
     }
 
     /**
@@ -122,6 +138,9 @@ public final class CobblemonSnackHooks {
         if (!config.general.enabled) {
             return Optional.of(requestedSnack);
         }
+        if (requestedSnack.isRemoved()) {
+            return Optional.empty();
+        }
 
         ensureSnackRegistered(level, requestedSnack);
         var manager = CobblemonPokeSnacksControls.snackActivityManager();
@@ -135,8 +154,14 @@ public final class CobblemonSnackHooks {
                 requestedSnack.getBlockPos(),
                 consumerPosition
         )) {
-            BlockEntity blockEntity = level.getBlockEntity(candidate.key().position());
-            if (blockEntity instanceof PokeSnackBlockEntity pokeSnackBlockEntity && pokeSnackBlockEntity.isLure()) {
+            BlockPos position = candidate.key().position();
+            LevelChunk chunk = level.getChunkSource().getChunkNow(
+                    SectionPos.blockToSectionCoord(position.getX()), SectionPos.blockToSectionCoord(position.getZ()));
+            BlockEntity blockEntity = chunk == null ? null : chunk.getBlockEntities().get(position);
+            if (blockEntity instanceof PokeSnackBlockEntity pokeSnackBlockEntity
+                    && !pokeSnackBlockEntity.isRemoved()
+                    && pokeSnackBlockEntity.isLure()
+                    && manager.isRegisteredOwner(level.dimension(), position, pokeSnackBlockEntity)) {
                 return Optional.of(pokeSnackBlockEntity);
             }
         }

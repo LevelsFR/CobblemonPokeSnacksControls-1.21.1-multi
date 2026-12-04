@@ -39,7 +39,7 @@ side = "BOTH"
 [[dependencies.${mod_id}]]
 modId = "os_cobblemon_library"
 type = "required"
-versionRange = "[1.5.2,)"
+versionRange = "[1.6.0,)"
 ordering = "AFTER"
 side = "BOTH"
 

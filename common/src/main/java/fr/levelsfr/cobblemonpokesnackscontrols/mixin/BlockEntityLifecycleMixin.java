@@ -50,9 +50,8 @@ public abstract class BlockEntityLifecycleMixin {
     private void cobblemonPokeSnacksControls$unregisterRemovedSnack(CallbackInfo callbackInfo) {
         BlockEntity self = (BlockEntity) (Object) this;
         if (self instanceof PokeSnackBlockEntity pokeSnackBlockEntity) {
-            Level level = pokeSnackBlockEntity.getLevel();
-            if (level != null && !level.isClientSide()) {
-                CobblemonSnackHooks.onSnackRemoved(level.dimension(), pokeSnackBlockEntity.getBlockPos());
+            if (pokeSnackBlockEntity.getLevel() instanceof ServerLevel level) {
+                CobblemonSnackHooks.onSnackUnloaded(level, pokeSnackBlockEntity);
             }
         }
     }

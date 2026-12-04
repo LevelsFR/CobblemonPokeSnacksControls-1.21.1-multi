@@ -65,8 +65,10 @@ public abstract class PokeSnackBlockEntityMixin implements SnackPlacementSequenc
             HolderLookup.Provider registries,
             CallbackInfo callbackInfo
     ) {
-        if (tag.contains(COBBLEMON_POKE_SNACKS_CONTROLS_SEQUENCE_KEY)) {
-            cobblemonPokeSnacksControls$placementSequence = Math.max(0L, tag.getLong(COBBLEMON_POKE_SNACKS_CONTROLS_SEQUENCE_KEY));
+        cobblemonPokeSnacksControls$setPlacementSequence(tag.getLong(COBBLEMON_POKE_SNACKS_CONTROLS_SEQUENCE_KEY));
+        PokeSnackBlockEntity self = (PokeSnackBlockEntity) (Object) this;
+        if (!self.isRemoved() && self.getLevel() instanceof ServerLevel level) {
+            CobblemonSnackHooks.ensureSnackRegistered(level, self);
         }
     }
 
@@ -88,11 +90,12 @@ public abstract class PokeSnackBlockEntityMixin implements SnackPlacementSequenc
         }
 
         var target = CobblemonSnackHooks.consumptionTarget(serverLevel, self, entity.blockPosition());
-        if (target.isPresent() && target.orElseThrow() != self) {
-            target.orElseThrow().affectSpawn(action, entity);
+        PokeSnackBlockEntity selected = target.orElse(null);
+        if (selected != self) {
             callbackInfo.cancel();
-        } else if (target.isEmpty()) {
-            callbackInfo.cancel();
+            if (selected != null) {
+                selected.affectSpawn(action, entity);
+            }
         }
     }
 }
