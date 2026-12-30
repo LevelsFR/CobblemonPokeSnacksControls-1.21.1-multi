@@ -1,0 +1,85 @@
+name: "Bug report"
+description: "Report a reproducible problem with Cobblemon PokeSnacks Controls."
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, tokens, private addresses and personal information before posting. Report security vulnerabilities privately if the project provides a security contact."
+  - type: input
+    id: minecraft
+    attributes:
+      label: "Minecraft version"
+      description: "Enter the exact version."
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: "Cobblemon PokeSnacks Controls version"
+      description: "Enter the release or commit."
+    validations:
+      required: true
+  - type: dropdown
+    id: loader
+    attributes:
+      label: "Mod loader"
+      options: ["Fabric","NeoForge","Other / unknown"]
+    validations:
+      required: true
+  - type: input
+    id: loader_version
+    attributes:
+      label: "Loader version"
+      description: "Enter the exact loader version."
+    validations:
+      required: false
+  - type: input
+    id: cobblemon
+    attributes:
+      label: "Cobblemon version"
+      description: "Include the exact version if installed."
+    validations:
+      required: false
+  - type: dropdown
+    id: environment
+    attributes:
+      label: "Where does it happen?"
+      options: ["Single-player","Multiplayer client","Dedicated server","Other / unknown"]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+      description: "List the steps needed to reproduce the issue."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior"
+      description: "What did you expect to happen?"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behavior"
+      description: "What happened instead?"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Relevant logs or crash report"
+      description: "Attach a link or paste a redacted excerpt."
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: "Additional context"
+      description: "Include relevant mods, configuration or screenshots."
+    validations:
+      required: false

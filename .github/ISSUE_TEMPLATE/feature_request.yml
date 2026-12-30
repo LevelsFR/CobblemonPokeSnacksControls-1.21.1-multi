@@ -1,0 +1,29 @@
+name: "Feature request"
+description: "Suggest an improvement to Cobblemon PokeSnacks Controls."
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, tokens, private addresses and personal information before posting. Report security vulnerabilities privately if the project provides a security contact."
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What problem would this solve?"
+      description: "Describe the use case."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed behavior"
+      description: "Explain what you would like to see."
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives or additional context"
+      description: "Include examples if helpful."
+    validations:
+      required: false

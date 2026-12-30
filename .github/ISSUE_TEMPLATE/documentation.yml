@@ -1,0 +1,29 @@
+name: "Documentation issue"
+description: "Report missing or incorrect Cobblemon PokeSnacks Controls documentation."
+title: "[Docs] "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, tokens, private addresses and personal information before posting. Report security vulnerabilities privately if the project provides a security contact."
+  - type: input
+    id: page
+    attributes:
+      label: "Page or file"
+      description: "Paste the link or repository path."
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: "What needs correction?"
+      description: "Describe the missing or inaccurate information."
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: "Suggested correction"
+      description: "Share the expected information if known."
+    validations:
+      required: false
